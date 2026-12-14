@@ -33,7 +33,7 @@ export const exerciseSchema = z.object({
 }).strict();
 export const tutorResponseSchema = z.object({
   kind: z.enum(['hint', 'feedback', 'clarify', 'explanation']), observation: bounded(3000),
-  feedback: bounded(6000), nextStep: bounded(3000), question: bounded(2000),
+  feedback: z.string(), nextStep: bounded(3000), question: bounded(2000),
   score: z.number().int().min(0).max(100).nullable(),
   criteria: z.array(z.object({ criterion: bounded(300), awarded: z.number().min(0).max(100), max: z.number().min(0).max(100), comment: bounded(1000) }).strict()).max(8),
   readable: z.boolean(), confidence: z.enum(['low', 'medium', 'high']),

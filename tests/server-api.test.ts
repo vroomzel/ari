@@ -214,6 +214,10 @@ test('generated exercise persists only after independent verification', async ()
   let verified = false;
   const ai: AIAsk = async (task, _instructions, payload) => {
     assert.equal((payload as { language: string }).language, 'en');
+    const context = payload as { module: typeof modules[number]; materials: { title: string; text: string }[] };
+    assert.deepEqual(context.module.resources, modules[0].resources);
+    assert.deepEqual(context.materials.map(material => material.title), ['Sensor calibration']);
+    assert.match(context.materials[0].text, /voltage readings/);
     if (task === 'verify') { verified = true; return { valid: true, reason: 'The arithmetic and rubric agree.' }; }
     return { title: 'Calibration practice', minutes: 20, prompt: 'A sensor reads 2 V at 0 s and 6 V at 2 s. Find its linear model.',
       starter: 'Write y = ax + b.', skills: ['linear modeling'], hints: ['Find the slope.', 'Find the intercept.', 'Substitute both readings.'],
@@ -222,6 +226,8 @@ test('generated exercise persists only after independent verification', async ()
   };
   const fx = await fixture(ai);
   try {
+    assert.equal((await fx.request('/api/learning/materials', 'POST', { kind: 'note', title: 'Sensor calibration', text: 'Use slope and intercept to model voltage readings.' })).status, 201);
+    assert.equal((await fx.request('/api/learning/materials', 'POST', { kind: 'note', title: 'Pantry list', text: 'Rice, oatmeal, and potatoes.' })).status, 201);
     const response = await fx.request('/api/exercises/generate', 'POST', { moduleId: exercises[0].moduleId, difficulty: 'practice' });
     assert.equal(response.status, 201);
     assert.equal(verified, true);

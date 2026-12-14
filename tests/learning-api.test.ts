@@ -208,14 +208,18 @@ test('tool retries replay accepted side effects and missing evidence returns too
   finally { await fx.close(); }
 });
 
-test('preparation uses proposal-selected materials and never unrelated uploaded notes', async () => {
+test('preparation supplements proposal-selected sources with relevant saved excerpts', async () => {
   let selected = ''; let prepPayload: unknown; const base = fixtureLearningProvider();
   const fx = await fixture({ ...base, run: r => toolReply(r, 'propose_learning', { ...historyProposal, materialIds: [selected] }), generate: async <T>(instruction: string, payload: unknown, schema: Record<string, unknown>) => { if (instruction.startsWith('Prepare')) prepPayload = payload; return base.generate<T>(instruction, payload, schema); } });
   try { const source = await (await fx.request('/api/learning/materials', 'POST', { title: 'Relevant source', kind: 'note', text: 'A mayor claims a park helps health.' })).json(); selected = source.id;
     await fx.request('/api/learning/materials', 'POST', { title: 'Private unrelated interest', kind: 'note', text: 'A completely different personal topic.' });
+    await fx.request('/api/learning/materials', 'POST', { title: 'Workshop notes', kind: 'note', text: 'Background. '.repeat(1500) + 'Distinguish historical claims from supporting evidence by consulting the city archives.' });
     const view = await (await fx.request('/api/learning')).json(); assert.equal(view.materials[0].text, undefined); assert.equal((await fx.request(`/api/learning/materials/${selected}/source`)).status, 200);
     await chat(fx, 'Use the relevant source.'); await fx.settle(); const p = (await fx.store().readLearning()).proposals[0]; await fx.request(`/api/learning/proposals/${p.id}/accept`, 'POST', { revision: p.revision }); await fx.settle();
-    assert.ok(JSON.stringify(prepPayload).includes('A mayor claims')); assert.ok(!JSON.stringify(prepPayload).includes('completely different personal topic')); assert.equal((await fx.request('/api/learning/materials', 'POST', { title:'private',kind:'link',url:'http://127.0.0.1/admin' })).status, 400);
+    assert.match(JSON.stringify(prepPayload), /A mayor claims/);
+    assert.match(JSON.stringify(prepPayload), /consulting the city archives/);
+    assert.doesNotMatch(JSON.stringify(prepPayload), /completely different personal topic/);
+    assert.equal((await fx.request('/api/learning/materials', 'POST', { title:'private',kind:'link',url:'http://127.0.0.1/admin' })).status, 400);
   } finally { await fx.close(); }
 });
 
@@ -367,19 +371,35 @@ test('a second independent rejection stops revision and saves a useful concise f
   } finally { await fx.close(); }
 });
 
-test('repair cannot bypass source checks or publish an unsupported reference', async () => {
+test('optional unsupported references are dropped before verification without retrying the lesson', async () => {
   let drafts = 0, verifications = 0;
-  const unsupported = { ...preparedLesson, resources: [{ title: 'Invented reference', url: 'https://example.com/unsupported-source' }] };
-  const fx = await fixture({ ...proposeProvider(), generate: async <T>(instruction: string) => {
-    if (instruction.startsWith('Independently')) { verifications++; return { valid: true, reason: '' } as T; }
-    drafts++; return structuredClone(unsupported) as T;
+  const supplied = { title: 'Archive', url: 'https://example.com/archive' };
+  const draft = { ...preparedLesson, resources: [
+    { title: 'Invented reference', url: 'https://example.com/unsupported-source' },
+    supplied,
+    { title: 'Unsupported protocol', url: 'file:///archive.pdf' },
+  ] };
+  const fx = await fixture({ ...proposeProvider(), generate: async <T>(instruction: string, payload: unknown) => {
+    if (instruction.startsWith('Independently')) {
+      verifications++;
+      assert.deepEqual((payload as { prepared: typeof draft }).prepared.resources, [supplied]);
+      return { valid: true, reason: '' } as T;
+    }
+    drafts++;
+    assert.deepEqual((payload as { allowedResourceUrls: string[] }).allowedResourceUrls, [supplied.url]);
+    return structuredClone(draft) as T;
   } });
   try {
     await chat(fx, 'Prepare a history path.'); await fx.settle(); const proposal = (await fx.store().readLearning()).proposals[0];
+    await fx.store().updateLearning(data => {
+      const id = randomUUID();
+      data.materials.push({ ...supplied, id, kind: 'link', text: 'Distinguish claims from evidence.', createdAt: new Date().toISOString() });
+      data.proposals[0].materialIds = [id];
+    });
     await fx.request(`/api/learning/proposals/${proposal.id}/accept`, 'POST', { revision: proposal.revision }); await fx.settle();
     const data = await fx.store().readLearning(); const lesson = data.lessons.find(l => l.curriculumId !== 'original-prepa')!;
-    assert.equal(drafts, 2); assert.equal(verifications, 0); assert.equal(lesson.status, 'failed');
-    assert.match(lesson.error!, /Resource 1 is unsupported/); assert.equal(data.exercises.filter(e => e.generated).length, 0);
+    assert.equal(drafts, 1); assert.equal(verifications, 1); assert.equal(lesson.status, 'ready');
+    assert.deepEqual(lesson.resources, [supplied]); assert.equal(data.exercises.filter(e => e.generated).length, 2);
   } finally { await fx.close(); }
 });
 

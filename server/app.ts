@@ -13,6 +13,7 @@ import { recentPhotos } from './chat-photos.js';
 import { cameraBridge } from './camera.js';
 import { LearningService } from './learning-service.js';
 import { learningRoutes } from './learning-routes.js';
+import { lessonMaterials, materialInstructions, materialVerificationInstructions } from './material-context.js';
 import { AssessmentService } from './assessment-service.js';
 import { assessmentRoutes } from './assessment-routes.js';
 import { LearningProviderError, type LearningAgentProvider } from './learning-provider.js';
@@ -509,14 +510,15 @@ export function createApp(options: AppOptions = {}) {
     const currentState = await store.read();
     const language = currentState.profile.language;
     const examples = (await catalogState()).generatedExercises.concat(curatedExercises).filter(e => e.moduleId === module.id).map(({ title, prompt }) => ({ title, prompt }));
-    const proposed = await safeAI(ai, 'generate', generateInstructions, { module, difficulty: input.difficulty, language, examples, profile: profileDefaults(currentState.profile) });
+    const materials = lessonMaterials(await store.readLearning(), module);
+    const proposed = await safeAI(ai, 'generate', generateInstructions + materialInstructions, { module, materials, difficulty: input.difficulty, language, examples, profile: profileDefaults(currentState.profile) });
     const parsed = exerciseSchema.safeParse({ ...(proposed as object), id: `generated-${randomUUID()}`, moduleId: module.id, difficulty: input.difficulty, generated: true });
     if (!parsed.success || parsed.data.hints.length !== 3 || parsed.data.rubric.reduce((sum, c) => sum + c.points, 0) !== 10)
       throw new HttpError(502, 'The generated exercise failed quality checks. Try again.');
     let exercise: Exercise;
     try { exercise = normalizeGeneratedMath(parsed.data); }
     catch { throw new HttpError(502, 'The generated exercise has invalid math formatting. Try again.'); }
-    const verification = await safeAI(ai, 'verify', verifyInstructions, { exercise, language });
+    const verification = await safeAI(ai, 'verify', verifyInstructions + materialVerificationInstructions, { exercise, module, materials, language });
     const verdict = z.object({ valid: z.boolean(), reason: z.string() }).strict().safeParse(verification);
     if (!verdict.success || !verdict.data.valid) throw new HttpError(502, 'The generated exercise could not be verified. Try again.');
     await store.update(state => { state.generatedExercises.push(exercise); });
