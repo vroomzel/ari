@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { learningToolKey } from './learning-tool-key.js';
-import { providerSchema, LearningProviderError, type LearningAgentProvider, type LearningAgentRequest, type LearningTool } from './learning-provider.js';
+import { localProviderTimeoutMs, providerSchema, LearningProviderError, type LearningAgentProvider, type LearningAgentRequest, type LearningTool } from './learning-provider.js';
 import { createCodexAppServer, type CodexAppServerClient, type CodexServerRequest } from './codex-app-server.js';
 import { createWorkspaceMcpBridge } from './personalization-mcp.js';
 import { reasoningEfforts, type ModelOption, type ReasoningEffort } from '../shared/model-settings.js';
@@ -103,7 +103,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
   const model = options.model ?? process.env.CODEX_MAIN_MODEL ?? 'gpt-6-astra';
   const effort = options.reasoningEffort ?? 'high';
   const cwd = resolve(options.cwd ?? '.local/codex-learning/workspace');
-  const timeoutMs = options.timeoutMs ?? 240_000;
+  const timeoutMs = options.timeoutMs ?? localProviderTimeoutMs;
   let clientPromise: Promise<CodexAppServerClient> | undefined;
   const configuredTools = structuredClone(options.tools ?? []);
   let bridge: Awaited<ReturnType<typeof createWorkspaceMcpBridge>> | undefined;

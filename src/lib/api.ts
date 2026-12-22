@@ -27,7 +27,7 @@ export function api<T>(path: string, options?: RequestInit, timeout = 180000): P
 }
 
 export function post<T>(path: string, body: unknown, method = 'POST'): Promise<T> {
-  return api<T>(path, { method, body: JSON.stringify(body) }, 210000);
+  return api<T>(path, { method, body: JSON.stringify(body) }, 630000);
 }
 
 export function errorText(error: unknown) {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { LearningProviderError } from './learning-provider.js';
+import { LearningProviderError, localProviderTimeoutMs } from './learning-provider.js';
 
 const allowed = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'CLAUDE_CONFIG_DIR'];
 const unavailable = () => new LearningProviderError('CLAUDE_UNAVAILABLE', 'Claude Code could not start. Check the local installation and CLAUDE_BIN.');
@@ -25,7 +25,7 @@ export function createClaudeCli(env: NodeJS.ProcessEnv, cwd: string) {
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already exited. */ }
     };
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; kill(); }, 240_000);
+    const timer = setTimeout(() => { timedOut = true; kill(); }, localProviderTimeoutMs);
     timer.unref();
     process.once('exit', kill);
     signal.addEventListener('abort', kill, { once: true });

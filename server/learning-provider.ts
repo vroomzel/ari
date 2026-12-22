@@ -37,6 +37,8 @@ export interface LearningAgentProvider {
   generate<T>(instructions: string, payload: unknown, schema: Record<string, unknown>): Promise<T>;
 }
 
+export const localProviderTimeoutMs = 600_000;
+
 export class LearningProviderError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
