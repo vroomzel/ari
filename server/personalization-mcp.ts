@@ -3,17 +3,35 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import type { LearningTool } from './learning-provider.js';
 
-const allowed = new Set(['workspace_list', 'workspace_read', 'workspace_search', 'workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete', 'complete_onboarding']);
+const workspaceTools = new Set(['workspace_list', 'workspace_read', 'workspace_search', 'workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete', 'complete_onboarding']);
 const readOnly = new Set(['workspace_list', 'workspace_read', 'workspace_search']);
 const maximumBodyBytes = 512 * 1024;
 type JsonObject = Record<string, unknown>;
 const object = (value: unknown): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Run-scoped tools for native threads whose original dynamic catalog is immutable. */
-export async function createWorkspaceMcpBridge(tools: LearningTool[], execute: (name: string, args: unknown, callId: string) => Promise<unknown>): Promise<{
+type Execute = (name: string, args: unknown, callId: string) => Promise<unknown>;
+
+export async function createWorkspaceMcpBridge(tools: LearningTool[], execute: Execute): Promise<{
   config: Record<string, unknown>; close(): Promise<void>;
 }> {
-  const selected = new Map(tools.filter(tool => allowed.has(tool.name)).map(tool => [tool.name, tool]));
+  const selected = tools.filter(tool => workspaceTools.has(tool.name));
+  const bridge = await createMcpBridge(selected, execute);
+  const names = selected.map(tool => tool.name);
+  const config = {
+    mcp_servers: { ari_workspace: {
+      ...bridge.server,
+      enabled: true, required: true, startup_timeout_sec: 15, tool_timeout_sec: 180,
+      enabled_tools: names, default_tools_approval_mode: 'prompt',
+      // The application has already authorized these bounded, path-scoped tools.
+      // Keep the server default restrictive and grant only this exact catalog.
+      tools: Object.fromEntries(names.map(name => [name, { approval_mode: 'approve' }])),
+    } },
+  };
+  return { config, close: bridge.close };
+}
+
+export async function createMcpBridge(tools: LearningTool[], execute: Execute) {
+  const selected = new Map(tools.map(tool => [tool.name, tool]));
   const token = randomBytes(32).toString('hex');
   const authorization = Buffer.from('Bearer ' + token);
   let closed = false;
@@ -70,20 +88,13 @@ export async function createWorkspaceMcpBridge(tools: LearningTool[], execute: (
   process.once('exit', onExit);
   const address = server.address();
   if (!address || typeof address === 'string') { server.close(); throw new Error('Could not open the local tutor tools.'); }
-  const config = {
-    mcp_servers: { ari_workspace: {
-      command: process.execPath,
-      args: ['--import', fileURLToPath(import.meta.resolve('tsx')), fileURLToPath(new URL('./personalization-mcp-stdio.ts', import.meta.url))],
-      env: { ARI_WORKSPACE_MCP_URL: `http://127.0.0.1:${address.port}`, ARI_WORKSPACE_MCP_TOKEN: token },
-      enabled: true, required: true, startup_timeout_sec: 15, tool_timeout_sec: 180,
-      enabled_tools: [...selected.keys()], default_tools_approval_mode: 'prompt',
-      // The application has already authorized these bounded, path-scoped tools.
-      // Keep the server default restrictive and grant only this exact catalog.
-      tools: Object.fromEntries([...selected.keys()].map(name => [name, { approval_mode: 'approve' }])),
-    } },
+  const command = {
+    command: process.execPath,
+    args: ['--import', fileURLToPath(import.meta.resolve('tsx')), fileURLToPath(new URL('./personalization-mcp-stdio.ts', import.meta.url))],
+    env: { ARI_WORKSPACE_MCP_URL: `http://127.0.0.1:${address.port}`, ARI_WORKSPACE_MCP_TOKEN: token },
   };
   let closePromise: Promise<void> | undefined;
-  return { config, close() {
+  return { server: command, close() {
     return closePromise ??= (async () => {
       closed = true;
       process.removeListener('exit', onExit);

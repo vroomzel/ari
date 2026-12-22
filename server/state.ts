@@ -397,14 +397,17 @@ export class StateStore {
     return this.transaction(() => this.loadState(), true);
   }
 
-  readModelSelection(): ModelSelection | undefined {
-    const row = this.db.prepare('SELECT payload FROM model_settings WHERE id = 1').get() as { payload: string } | undefined;
+  readModelSelection(family: 'openai' | 'claude' = 'openai'): ModelSelection | undefined {
+    const query = family === 'claude' ? "SELECT value AS payload FROM metadata WHERE key = 'claude_model_selection'"
+      : 'SELECT payload FROM model_settings WHERE id = 1';
+    const row = this.db.prepare(query).get() as JsonRow | undefined;
     return row ? modelSelectionSchema.parse(JSON.parse(row.payload)) : undefined;
   }
 
-  saveModelSelection(selection: ModelSelection): void {
-    this.db.prepare('INSERT INTO model_settings (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload')
-      .run(JSON.stringify(modelSelectionSchema.parse(selection)));
+  saveModelSelection(selection: ModelSelection, family: 'openai' | 'claude' = 'openai'): void {
+    const query = family === 'claude' ? "INSERT INTO metadata (key, value) VALUES ('claude_model_selection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      : 'INSERT INTO model_settings (id, payload) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload';
+    this.db.prepare(query).run(JSON.stringify(modelSelectionSchema.parse(selection)));
   }
 
   async update<T>(mutate: (draft: AppState) => T): Promise<T> {

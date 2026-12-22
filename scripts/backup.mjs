@@ -122,9 +122,14 @@ try {
   locked = true;
   const hasLearning = !!guard.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='learning_state'").get();
   const learning = hasLearning ? guard.prepare('SELECT payload FROM learning_state').all().map(row => JSON.parse(row.payload)) : [];
+  function codexThreads(item) {
+    if (item?.type !== 'ari_codex_context' && item?.type !== 'ari_claude_context') return [];
+    const ids = item.type === 'ari_codex_context' ? [item.threadId] : [];
+    return ids.concat((item.replaced || []).flatMap(codexThreads));
+  }
   const threadIds = new Set(learning.flatMap(data => [
     ...(data.context || []), ...(data.runs || []).flatMap(run => run.context || []),
-  ]).filter(item => item?.type === 'ari_codex_context').map(item => item.threadId));
+  ]).flatMap(codexThreads));
   const hasNativeContext = threadIds.size > 0;
   const hasNativeState = existsSync(nativeState);
   const hasPersonalization = !!guard.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personalization_metadata'").get();

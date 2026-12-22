@@ -2,6 +2,9 @@ import { join, resolve } from 'node:path';
 import type { StateStore } from './state.js';
 import { defaultModelSelection, type ModelOption, type ModelSelection, type ModelSettingsView } from '../shared/model-settings.js';
 import { modelSelectionSchema } from './model-settings-schema.js';
+import { createClaudeLearningProvider, defaultClaudeModel } from './claude-learning-provider.js';
+import { isClaudeContext } from './claude-context.js';
+import { handover } from './conversation-handover.js';
 import { createCodexLearningProvider } from './codex-learning-provider.js';
 import { createLearningProvider, LearningProviderError, type LearningAgentProvider } from './learning-provider.js';
 import { learningTools } from './learning-service.js';
@@ -43,8 +46,10 @@ export function switchingProvider(selection: () => ModelSelection,
 }
 
 export class ModelSettingsService {
-  constructor(private store: StateStore, private defaults: ModelSelection, private catalog: () => Promise<ModelOption[]>) {}
-  selection = (): ModelSelection => this.store.readModelSelection() ?? { ...this.defaults };
+  constructor(private store: StateStore, private defaults: ModelSelection, private catalog: () => Promise<ModelOption[]>,
+    private family: 'openai' | 'claude' = 'openai') {}
+  savedSelection() { return this.store.readModelSelection(this.family); }
+  selection = (): ModelSelection => this.savedSelection() ?? { ...this.defaults };
   async view(): Promise<ModelSettingsView> { return { selection: this.selection(), models: await this.catalog() }; }
   async save(raw: unknown): Promise<ModelSettingsView> {
     const selection = modelSelectionSchema.parse(raw);
@@ -52,7 +57,7 @@ export class ModelSettingsService {
     const model = models.find(option => option.id === selection.model);
     if (!model || !model.efforts.includes(selection.reasoningEffort))
       throw new LearningProviderError('MODEL_SELECTION', 'Choose an available model and one of its supported reasoning efforts.');
-    this.store.saveModelSelection(selection);
+    this.store.saveModelSelection(selection, this.family);
     return { selection, models };
   }
 }
@@ -67,18 +72,30 @@ export interface ModelRuntime {
 
 export function createModelRuntime(store: StateStore, dbPath: string, env: NodeJS.ProcessEnv = process.env): ModelRuntime {
   const mainConnection = env.ARI_MAIN_PROVIDER || 'codex', tutorConnection = env.ARI_AI_PROVIDER || 'codex';
-  if (![mainConnection, tutorConnection].every(p => p === 'codex' || p === 'openai'))
-    throw new Error('Ari providers must be codex or openai.');
+  const claude = mainConnection === 'claude';
+  if (claude !== (tutorConnection === 'claude'))
+    throw new Error('Set both ARI_MAIN_PROVIDER and ARI_AI_PROVIDER to claude. Ari uses one model picker for both.');
+  if (![mainConnection, tutorConnection].every(p => ['codex', 'openai', 'claude'].includes(p)))
+    throw new Error('Ari providers must be codex, claude or openai.');
   const defaults = modelSelectionSchema.parse({
-    model: (mainConnection === 'codex' ? env.CODEX_MAIN_MODEL || env.CODEX_TUTOR_MODEL : env.OPENAI_MAIN_MODEL || env.OPENAI_MODEL) || defaultModelSelection.model,
+    model: claude ? env.CLAUDE_MODEL || defaultClaudeModel : (mainConnection === 'codex' ? env.CODEX_MAIN_MODEL || env.CODEX_TUTOR_MODEL : env.OPENAI_MAIN_MODEL || env.OPENAI_MODEL) || defaultModelSelection.model,
     reasoningEffort: env.ARI_REASONING_EFFORT || defaultModelSelection.reasoningEffort,
   });
   const runtime = resolve(`${dbPath}.codex`);
   const selection = (): ModelSelection => settings.selection();
-  const make = (connection: string, tools: typeof learningTools): LearningAgentProvider | undefined => connection === 'openai' && !env.OPENAI_API_KEY ? undefined : switchingProvider(selection, selected => {
-    if (connection === 'openai') return createLearningProvider(env.OPENAI_API_KEY, undefined, selected)!;
-    return createCodexLearningProvider({ ...selected, cwd: join(runtime, 'workspace'), stateDir: join(runtime, 'state'), tools });
-  });
+  const make = (connection: string, tools: typeof learningTools): LearningAgentProvider | undefined => {
+    if (connection === 'openai' && !env.OPENAI_API_KEY) return;
+    return switchingProvider(selection, selected => {
+      const provider = connection === 'claude' ? createClaudeLearningProvider({ ...selected, env, cwd: join(resolve(`${dbPath}.claude`), 'workspace') })
+        : connection === 'openai' ? createLearningProvider(env.OPENAI_API_KEY, undefined, selected)!
+        : createCodexLearningProvider({ ...selected, cwd: join(runtime, 'workspace'), stateDir: join(runtime, 'state'), tools });
+      return {
+        ...provider,
+        run: async request => provider.run(await handover(store, request, connection, env)),
+        compact: (input, instructions) => input.some(isClaudeContext) ? Promise.resolve(input) : provider.compact(input, instructions),
+      };
+    });
+  };
   const learningProvider = make(mainConnection, learningTools);
   const personalizationProvider = make(tutorConnection, workspaceTools);
   const settings = new ModelSettingsService(store, defaults, async () => {
@@ -89,7 +106,7 @@ export function createModelRuntime(store: StateStore, dbPath: string, env: NodeJ
       const efforts = model.efforts.filter(effort => tutor.find(m => m.id === model.id)?.efforts.includes(effort));
       return efforts.length ? [{ ...model, efforts, defaultEffort: efforts.includes(model.defaultEffort) ? model.defaultEffort : efforts[0] }] : [];
     });
-  });
+  }, claude ? 'claude' : 'openai');
   let active = 0;
   const ai: AIAsk | undefined = personalizationProvider ? async (task, instructions, payload, image) => {
     if (active >= 2) throw new Error('AI_BUSY');

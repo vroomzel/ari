@@ -81,6 +81,15 @@ test('runtime defaults to Astra high and keeps the chosen billing connections ex
     assert.equal(api.learningProvider, undefined); assert.equal(api.ai, undefined);
     await assert.rejects(api.settings.view(), { code: 'MODEL_CONNECTION' }); api.close();
     assert.throws(() => createModelRuntime(store, db, { ARI_MAIN_PROVIDER: 'other' }));
+    assert.throws(() => createModelRuntime(store, db, { ARI_MAIN_PROVIDER: 'claude' }), /both ARI_MAIN_PROVIDER and ARI_AI_PROVIDER/);
+    assert.throws(() => createModelRuntime(store, db, { ARI_AI_PROVIDER: 'claude' }), /both ARI_MAIN_PROVIDER and ARI_AI_PROVIDER/);
+    store.saveModelSelection({ model: 'gpt-6-luna', reasoningEffort: 'low' });
+    const claude = createModelRuntime(store, db, { ARI_MAIN_PROVIDER: 'claude', ARI_AI_PROVIDER: 'claude' });
+    assert.equal(claude.learningProvider?.model, 'claude-opus-5-6 · high · Claude');
+    store.saveModelSelection({ model: 'claude-selected', reasoningEffort: 'medium' }, 'claude');
+    assert.equal(claude.personalizationProvider?.model, 'claude-selected · medium · Claude');
+    assert.equal(runtime.learningProvider?.model, 'gpt-6-luna · low · Codex');
+    claude.close();
   } finally { runtime.close(); store.close(); await rm(dir, { recursive: true, force: true }); }
 });
 

@@ -14,7 +14,7 @@ You can ask questions while you work and when you're done, just ask it to grade 
 
 I've had great success doing math and physics this way!
 
-Ari runs locally right now, which allows you to use your codex subscription. I've been using that with Astra (today Anthropic doesn't let you use your subscription for non-official clients).
+Ari runs locally and uses your ChatGPT subscription through Codex by default. I use it with Astra.
 
 I recommend just pointing your AI to this repo and ask it to set it all up for you.
 
@@ -30,7 +30,7 @@ The plotting is its own package, [ari-plot](packages/plot), published on npm.
 
 ## Run locally
 
-You need Node.js 24+, git, ffmpeg, and a chatGPT account. The built-in camera bridge is Mac-only, while browser cameras and photo uploads do not need it.
+You need Node.js 24+, git and ffmpeg. The default setup uses a ChatGPT account. The built-in camera bridge is Mac-only, while browser cameras and photo uploads do not need it.
 
 ```sh
 git clone https://github.com/nichochar/ari.git
@@ -40,7 +40,7 @@ npm install -g @openai/codex@0.163.0
 codex -c 'cli_auth_credentials_store="file"' login
 ```
 
-Complete sign in with chatGPT in your browser. Ari uses that local Codex login and your subscription's allowance, no API key needed.
+Complete sign-in with ChatGPT in your browser. Ari uses that local Codex login and your subscription's allowance, no API key needed.
 
 ```sh
 cp .env.example .env
@@ -52,8 +52,19 @@ Open **http://127.0.0.1:3001**.
 
 Choose a model and reasoning effort in **Settings → Ari’s model**. The default is **GPT-6 Astra, High**. The choice is saved locally and applies to new requests across chats, lessons, grading and assessments. Running replies keep their current model. ChatGPT mode loads models and supported efforts from your Codex connection; API-key mode offers a compatible selection available to your API account. Existing provider/billing settings stay in `.env`.
 
-In ChatGPT/Codex mode, Codex automatically compacts long conversations using the selected model's default threshold. Ari keeps the full chat transcript separately. `LEARNING_COMPACTION_TOKENS` applies only to API-key mode.
+Codex and Claude Code automatically compact long conversations. Ari keeps the full chat transcript separately. `LEARNING_COMPACTION_TOKENS` applies only to API-key mode.
 The chat shows “Compacting conversation…” while this happens, then continues the response.
+
+### Claude for personal use
+
+If you prefer Claude, install the `claude` CLI and sign in with your Claude subscription. You can skip the Codex installation and login. Set both providers in `.env` and restart Ari.
+
+```sh
+ARI_MAIN_PROVIDER=claude
+ARI_AI_PROVIDER=claude
+```
+
+Ari defaults to `claude-opus-5-6` with high effort and remembers Claude and OpenAI choices separately. Requests share your Claude plan limits. Anthropic’s policy isn’t explicit about this personal use through Claude Code.
 
 ## Make it yours
 
@@ -72,9 +83,9 @@ Want to try onboarding without resetting your progress? Run `npm run onboarding`
 
 Chats, progress, uploaded materials and submitted photos are saved **on your computer**, under `.local/`, which Git ignores. Personalization lives in `~/.ari/workspace/`: `TUTOR.md` defines teaching style, `USER.md` holds learner context, and `memories/` holds detailed notes. Ari reads the two core files each turn and retrieves other notes as needed. Edit and restore the core documents in Settings; browse memories there or ask Ari to revise them. Existing learner notes and reflections are imported automatically.
 
-Live camera preview stays local; deliberately submitted work and relevant learning context are sent to OpenAI for tutoring. This is a single-user local app—keep it on localhost.
+Live camera preview stays local. Ari sends submitted work and relevant learning context to Anthropic in Claude mode and to OpenAI otherwise. Claude Code keeps sessions in its own local folder. This is a single-user local app—keep it on localhost.
 
-`npm run backup` saves learning data, native conversation history and personalization files, excluding credentials. Keep its SQLite file and companion directories together. `.env`, credentials, backups and personal learning data are not included in this repository.
+`npm run backup` saves learning data, native Codex history and personalization files, excluding credentials. Ari rebuilds missing Claude sessions from the saved chat transcript. Keep its SQLite file and companion directories together. `.env`, credentials, backups and personal learning data are not included in this repository.
 
 Personalization backups also include a matching `.workspace` directory with `TUTOR.md`, `USER.md`, memories and the workspace identity marker. To restore, stop Ari and restore the SQLite file, its `.codex` companion when present, and its `.workspace` contents to their original locations. The workspace location is saved in the database; preserve its identity marker. If backup reports that notes differ from recorded revisions, open Settings to refresh those edits and retry.
 

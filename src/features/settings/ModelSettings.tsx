@@ -95,7 +95,9 @@ export function ModelSettings({ onSaved }: { onSaved: () => Promise<void> }) {
                   ...data.models.map((model) => ({
                     value: model.id,
                     label: model.name,
-                    badge: model.id === "gpt-6-astra" ? "Recommended" : undefined,
+                    badge: ["gpt-6-astra", "claude-opus-5-6"].includes(model.id)
+                      ? "Recommended"
+                      : undefined,
                   })),
                 ]}
                 onValueChange={(model) => {

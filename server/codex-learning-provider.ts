@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { LearningProviderError, type LearningAgentProvider, type LearningAgentRequest, type LearningTool } from './learning-provider.js';
+import { learningToolKey } from './learning-tool-key.js';
+import { providerSchema, LearningProviderError, type LearningAgentProvider, type LearningAgentRequest, type LearningTool } from './learning-provider.js';
 import { createCodexAppServer, type CodexAppServerClient, type CodexServerRequest } from './codex-app-server.js';
 import { createWorkspaceMcpBridge } from './personalization-mcp.js';
 import { reasoningEfforts, type ModelOption, type ReasoningEffort } from '../shared/model-settings.js';
@@ -18,8 +19,6 @@ const jsonValue = (value: unknown): unknown => {
   });
   return structuredClone(value);
 };
-const canonical = (v: unknown): unknown => Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object'
-  ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, child]) => [k, canonical(child)])) : v;
 type ToolOutcome = { callId: string; key: string; name: string; args: unknown; result?: unknown; complete?: boolean; delivered?: boolean };
 type Message = { id: string; text: string };
 export interface CodexLearningContext {
@@ -28,6 +27,7 @@ export interface CodexLearningContext {
   inputTokens: number; tools: ToolOutcome[]; messages: Message[];
   /** Actual immutable dynamic catalog, distinct from tools added through MCP. */
   dynamicToolNames?: string[];
+  replaced?: unknown[];
 }
 export const isCodexLearningContext = (v: unknown): v is CodexLearningContext => {
   const m = object(v); return m.type === 'ari_codex_context' && m.version === 1 && typeof m.threadId === 'string';
@@ -83,14 +83,6 @@ function userInput(v: unknown): unknown[] {
     if (p.type === 'input_image' && typeof p.image_url === 'string') return { type: 'image', url: p.image_url };
     throw error('CODEX_INPUT', 'The learner message contains an unsupported attachment.');
   });
-}
-const supportedFormats = new Set(['date-time', 'time', 'date', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uuid']);
-function outputSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(outputSchema);
-  if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key, child]) => key !== '$schema' &&
-    !(key === 'format' && typeof child === 'string' && !supportedFormats.has(child)))
-    .map(([key, child]) => [key, outputSchema(child)]));
 }
 function outputContent(result: unknown) {
   const value = object(result);
@@ -176,6 +168,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
     checkModel(response);
     const marker: CodexLearningContext = { type: 'ari_codex_context', version: 1, threadId: response.thread.id,
       state: 'ready', ...(runKey !== undefined ? { runKey } : {}), pendingInput,
+      ...(previous?.replaced ? { replaced: previous.replaced } : {}),
       dynamicToolNames: previous ? previous.dynamicToolNames ?? [] : tools.map(tool => tool.name),
       ...(previous?.completedTurnId !== undefined ? { completedTurnId: previous.completedTurnId } : {}),
       inputTokens: previous?.inputTokens ?? 0, tools: [], messages: [] };
@@ -275,8 +268,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
         await queue;
         if (finished) throw error('CODEX_INCOMPLETE', 'This Codex response is no longer active.');
         const name = String(p.tool); const callId = String(p.callId);
-        const mutation = ['update_memory', 'propose_learning', 'complete_onboarding', 'workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete'].includes(name);
-        const key = mutation ? `codex:${marker.runKey}:${hash([name, canonical(p.arguments)])}` : callId;
+        const key = learningToolKey(marker.runKey, name, p.arguments, callId);
         let call = marker.tools.find(t => t.key === key);
         if (!call) {
           if (marker.tools.length >= 32) throw error('TOOL_LIMIT', 'Ari reached the tool limit. Retry to continue from the saved work.');
@@ -375,6 +367,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
         const runKey = request.runKey ?? savedMarker?.runKey ?? randomUUID();
         const instructions = (await request.refreshInstructions?.() ?? request.instructions) + (usingBridge ? '\nAdditional Ari workspace tools are available through ari_workspace MCP; use them just like Ari dynamic tools.' : '');
         const { marker, resumed } = await establish(c, request.input, instructions, request.tools, runKey, request.ephemeral, bridgeConfig);
+        if (request.replaced) marker.replaced = request.replaced;
         if (usingBridge) {
           bridgedRun!.marker = marker;
           await awaitWorkspaceTools(c, marker.threadId, newFileTools);
@@ -444,7 +437,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
           }
           const response = await c.request<{ turn: { id: string } }>('turn/start', {
             threadId: marker.threadId, model, effort, clientUserMessageId: runKey,
-            ...(request.outputSchema ? { outputSchema: outputSchema(request.outputSchema) } : {}),
+            ...(request.outputSchema ? { outputSchema: providerSchema(request.outputSchema) } : {}),
             input: marker.pendingInput ?? [{ type: 'text', text: 'Continue the interrupted learner response using the saved conversation and tool outcomes. Complete the response without repeating completed actions.', text_elements: [] }],
           });
           marker.turnId = response.turn.id; if (marker.state !== 'complete') marker.state = 'pending'; await checkpoint();
@@ -481,7 +474,7 @@ export function createCodexLearningProvider(options: CodexLearningProviderOption
           state: 'ready', inputTokens: 0, tools: [], messages: [] };
         await observe(c, marker, undefined, async () => {
           const started = await c.request<{ turn: { id: string } }>('turn/start', {
-            threadId: marker.threadId, model, effort, outputSchema: outputSchema(schema),
+            threadId: marker.threadId, model, effort, outputSchema: providerSchema(schema),
             input: [{ type: 'text', text: JSON.stringify(payload), text_elements: [] }],
           }); marker.turnId = started.turn.id;
         });

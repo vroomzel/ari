@@ -61,6 +61,21 @@ test('legacy backup retains snapshot bytes from WAL and publishes only a private
   } finally { f.db.close(); }
 });
 
+test('Claude sessions need only the transcript, but replaced Codex threads must still be present', () => {
+  const f = fixture();
+  const marker = { type: 'ari_claude_context', version: 1, sessionId: 'ed33ea9c-04e2-406b-82df-804bbc3947f6', inputTokens: 77 };
+  try {
+    f.db.prepare('INSERT INTO learning_state VALUES (?)').run(JSON.stringify({ context: [marker] }));
+    const result = run(f);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readdirSync(f.out).length, 1);
+    f.db.prepare('UPDATE learning_state SET payload = ?').run(JSON.stringify({
+      context: [{ ...marker, replaced: [{ type: 'ari_codex_context', threadId: 'saved' }] }],
+    }));
+    assert.match(run(f).stderr, /Native Codex history is missing/);
+  } finally { f.db.close(); }
+});
+
 test('combined backup preserves native SQLite WAL history and excludes credentials and diagnostics', () => {
   const f = fixture();
   const state = `${f.path}.codex/state`;

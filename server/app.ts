@@ -39,6 +39,10 @@ const defaultProgress = (exerciseId: string): Progress => ({ exerciseId, status:
   updatedAt: new Date().toISOString(), hintCount: 0, lastScore: null, nextReviewAt: null });
 const failAI = (error: unknown): never => {
   if (error instanceof LearningProviderError) {
+    if (error.code === 'CLAUDE_RATE_LIMIT' || error.code === 'CLAUDE_BUSY') throw new HttpError(429, error.message);
+    if (error.code === 'CLAUDE_TIMEOUT') throw new HttpError(504, error.message);
+    if (error.code === 'CLAUDE_FAILED') throw new HttpError(502, error.message);
+    if (['CLAUDE_AUTH', 'CLAUDE_UNAVAILABLE', 'CLAUDE_MODEL', 'CLAUDE_LIMIT'].includes(error.code)) throw new HttpError(503, error.message);
     if (error.code === 'CODEX_INPUT_TOO_LARGE') throw new HttpError(400, error.message);
     if (error.code === 'CODEX_LIMIT') throw new HttpError(503, 'Codex usage limit reached. Try again when it resets or configure OpenAI API credits.');
     if (error.code === 'CODEX_RATE_LIMIT' || error.code === 'API_RATE_LIMIT' || error.code === 'CODEX_BUSY') throw new HttpError(429, 'The tutor is temporarily rate limited or busy. Try again shortly.');
@@ -236,7 +240,10 @@ export function createApp(options: AppOptions = {}) {
     res.setHeader('Cache-Control', 'private, no-store');
     if (!runtime) throw new HttpError(503, 'Model settings are unavailable in this preview.');
     try { res.json(await runtime.settings.view()); }
-    catch { throw new HttpError(503, 'Could not load models from the configured OpenAI connection. Check the connection and try again.'); }
+    catch (error) {
+      if (error instanceof LearningProviderError && error.code.startsWith('CLAUDE_')) failAI(error);
+      throw new HttpError(503, 'Could not load models. Check the configured provider and try again.');
+    }
   });
   app.patch('/api/model-settings', async (req, res) => {
     if (!runtime) throw new HttpError(503, 'Model settings are unavailable in this preview.');
@@ -246,7 +253,8 @@ export function createApp(options: AppOptions = {}) {
     } catch (error) {
       if (error instanceof ZodError) throw error;
       if (error instanceof LearningProviderError && error.code === 'MODEL_SELECTION') throw new HttpError(400, error.message);
-      throw new HttpError(503, 'Could not save the model choice. Check the OpenAI connection and try again.');
+      if (error instanceof LearningProviderError && error.code.startsWith('CLAUDE_')) failAI(error);
+      throw new HttpError(503, 'Could not save the model choice. Check the configured provider and try again.');
     }
   });
   app.get('/api/camera/status', async (_req, res) => res.json(await cameraBridge.status()));
@@ -527,7 +535,8 @@ export function createApp(options: AppOptions = {}) {
   app.get('/api/export', async (_req, res) => {
     const state = await store.read();
     res.setHeader('Content-Disposition', 'attachment; filename="ari-data.json"');
-    res.type('application/json').send(JSON.stringify({ ...state, ...(store.readModelSelection() ? { modelSelection: store.readModelSelection() } : {}) }, null, 2));
+    const modelSelection = runtime ? runtime.settings.savedSelection() : store.readModelSelection();
+    res.type('application/json').send(JSON.stringify({ ...state, ...(modelSelection ? { modelSelection } : {}) }, null, 2));
   });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
   if (existsSync(join(dist, 'index.html'))) {

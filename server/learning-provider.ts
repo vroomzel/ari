@@ -16,6 +16,7 @@ export interface LearningAgentRequest {
   ephemeral?: boolean;
   /** Stable app run identity for provider-owned conversation recovery. */
   runKey?: string;
+  replaced?: unknown[];
   /** Completed text from this turn, retained even when compaction folds it away. */
   resumeText?: string;
   executeTool: (name: string, args: unknown, callId: string) => Promise<unknown>;
@@ -67,7 +68,7 @@ export const learningCompactionThreshold = () => {
   return Number.isFinite(value) && value >= 2000 && value <= 200000 ? Math.floor(value) : 64000;
 };
 const supportedFormats = new Set(['date-time', 'time', 'date', 'duration', 'email', 'hostname', 'ipv4', 'ipv6', 'uuid']);
-function providerSchema(value: unknown): unknown {
+export function providerSchema(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(providerSchema);
   if (!value || typeof value !== 'object') return value;
   // Zod's URI format is useful for local validation, but is outside the API's
