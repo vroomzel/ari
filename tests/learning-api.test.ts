@@ -403,6 +403,27 @@ test('optional unsupported references are dropped before verification without re
   } finally { await fx.close(); }
 });
 
+test('an unreachable curriculum source does not block lesson preparation', async () => {
+  const unreachable = 'http://127.0.0.1/paper.pdf';
+  const payloads: { sources: unknown[]; unavailableSourceUrls: string[] }[] = [];
+  const base = proposeProvider();
+  const fx = await fixture({ ...base, generate: async <T>(instructions: string, payload: unknown, schema: Record<string, unknown>) => {
+    payloads.push(payload as typeof payloads[number]);
+    return base.generate<T>(instructions, payload, schema);
+  } });
+  try {
+    await chat(fx, 'Prepare a history path.'); await fx.settle(); const proposal = (await fx.store().readLearning()).proposals[0];
+    await fx.store().updateLearning(data => { data.proposals[0].sourceUrls = [unreachable]; });
+    await fx.request(`/api/learning/proposals/${proposal.id}/accept`, 'POST', { revision: proposal.revision }); await fx.settle();
+    const lesson = (await fx.store().readLearning()).lessons.find(l => l.curriculumId !== 'original-prepa')!;
+    assert.equal(lesson.status, 'ready'); assert.equal(payloads.length, 2);
+    for (const payload of payloads) {
+      assert.deepEqual(payload.sources, []); assert.deepEqual(payload.unavailableSourceUrls, [unreachable]);
+    }
+    assert.ok(!lesson.resources.some(resource => resource.url === unreachable));
+  } finally { await fx.close(); }
+});
+
 test('extensions continue phase numbering and deferred lessons retain their own accepted brief and materials', async () => {
   let materialId = '', description = 'Teach derivations and numbered questions over two sessions.';
   const preparations: any[] = [], verifications: any[] = [];
