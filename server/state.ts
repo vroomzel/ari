@@ -108,7 +108,9 @@ export class StateStore {
         }
         if (!this.db.prepare('SELECT 1 FROM profile WHERE id = 1').get()) throw new Error('State database is missing its profile.');
         this.initializeLearning();
-        this.db.prepare("UPDATE metadata SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION));
+        if (version?.value !== String(SCHEMA_VERSION)) {
+          this.db.prepare("UPDATE metadata SET value = ? WHERE key = 'schema_version'").run(String(SCHEMA_VERSION));
+        }
         return;
       }
 
@@ -158,10 +160,13 @@ export class StateStore {
   }
 
   private initializeLearning(): void {
-    // Additive migration: no legacy entity or snapshot is rewritten.
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS assessment_state (learner_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learning_state (learner_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS material_files (
+        learner_id TEXT NOT NULL, material_id TEXT NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY (learner_id, material_id)
+      );
       CREATE TABLE IF NOT EXISTS model_settings (id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learning_lesson_revisions (
         learner_id TEXT NOT NULL, lesson_id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL,
@@ -179,9 +184,11 @@ export class StateStore {
         PRIMARY KEY (learner_id, path, revision)
       );
     `);
-    if (!this.db.prepare('SELECT 1 FROM learning_state WHERE learner_id = ?').get(this.learnerId)) {
+    const row = this.db.prepare('SELECT payload FROM learning_state WHERE learner_id = ?').get(this.learnerId) as JsonRow | undefined;
+    if (!row) {
       this.writeLearning(learningDataSchema.parse(defaultLearning(this.loadState(), this.learnerId)) as LearningData);
     } else {
+      this.migrateMaterialFiles(row.payload);
       const previous = this.loadLearning();
       const draft = structuredClone(previous);
       let changed = repairLessonOrigins(draft);
@@ -200,6 +207,24 @@ export class StateStore {
         this.writeLearning(learningDataSchema.parse(draft) as LearningData);
       }
     }
+  }
+
+  private migrateMaterialFiles(payload: string): void {
+    const data = JSON.parse(payload) as { materials: { id: string; sourceData?: unknown }[] };
+    const prefix = 'data:application/pdf;base64,';
+    let changed = false;
+    for (const material of data.materials) {
+      if (!Object.hasOwn(material, 'sourceData')) continue;
+      const source = material.sourceData;
+      if (typeof source !== 'string' || !source.startsWith(prefix)) throw new Error('Invalid stored PDF source.');
+      const encoded = source.slice(prefix.length);
+      const file = Buffer.from(encoded, 'base64');
+      if (!file.length || file.toString('base64') !== encoded) throw new Error('Invalid stored PDF source.');
+      this.db.prepare('INSERT INTO material_files (learner_id, material_id, data) VALUES (?, ?, ?)').run(this.learnerId, material.id, file);
+      delete material.sourceData;
+      changed = true;
+    }
+    if (changed) this.db.prepare('UPDATE learning_state SET payload = ? WHERE learner_id = ?').run(JSON.stringify(data), this.learnerId);
   }
 
   private loadLearning(): LearningData {
@@ -424,6 +449,17 @@ export class StateStore {
         this.inUpdate = false;
       }
     });
+  }
+
+  saveMaterialFile(materialId: string, data: Buffer): void {
+    if (!this.inUpdate) throw new Error('Material files must be saved inside a state update.');
+    this.db.prepare('INSERT INTO material_files (learner_id, material_id, data) VALUES (?, ?, ?)').run(this.learnerId, materialId, data);
+  }
+
+  getMaterialFile(materialId: string): Buffer | null {
+    const row = this.db.prepare('SELECT data FROM material_files WHERE learner_id = ? AND material_id = ?')
+      .get(this.learnerId, materialId) as { data: Uint8Array } | undefined;
+    return row ? Buffer.from(row.data) : null;
   }
 
   saveSnapshot(dataUrl: string): string {

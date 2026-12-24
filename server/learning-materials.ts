@@ -6,15 +6,17 @@ import { isIP } from 'node:net';
 import { Worker } from 'node:worker_threads';
 import { parse, type DefaultTreeAdapterTypes } from 'parse5';
 import { z } from 'zod';
-import type { LearningMaterial } from '../shared/learning.js';
+import { MAX_MATERIAL_BYTES, type LearningMaterial } from '../shared/learning.js';
 
-const MAX_BYTES = 5_000_000;
+const PDF_PREFIX = 'data:application/pdf;base64,';
+const MAX_BASE64_LENGTH = 4 * Math.ceil(MAX_MATERIAL_BYTES / 3) + PDF_PREFIX.length;
+const materialSizeLimit = `${MAX_MATERIAL_BYTES / 1_000_000} MB`;
 const MAX_TEXT = 200_000;
 export class MaterialError extends Error { status = 400; }
 const materialInput = z.object({
   title: z.string().trim().min(1).max(200), kind: z.enum(['note', 'link', 'pdf']),
   text: z.string().max(MAX_TEXT).optional(), url: z.string().max(4000).optional(),
-  data: z.string().max(7_000_000).optional(), filename: z.string().max(240).optional(),
+  data: z.string().max(MAX_BASE64_LENGTH).optional(), filename: z.string().max(240).optional(),
 }).strict();
 
 export function publicIPv4(address: string): boolean {
@@ -94,8 +96,8 @@ async function fetchPublic(url: URL): Promise<{ bytes: Buffer; type: string; red
       if ((response.statusCode ?? 500) < 200 || (response.statusCode ?? 500) >= 300) {
         response.resume(); reject(new MaterialError('This webpage could not be read. You can paste an excerpt instead.')); return;
       }
-      if (Number(response.headers['content-length'] ?? 0) > MAX_BYTES) {
-        response.destroy(); reject(new MaterialError('This source exceeds the 5 MB limit. Use a shorter excerpt.')); return;
+      if (Number(response.headers['content-length'] ?? 0) > MAX_MATERIAL_BYTES) {
+        response.destroy(); reject(new MaterialError(`This source exceeds the ${materialSizeLimit} limit. Use a shorter excerpt.`)); return;
       }
       if (response.headers['content-encoding'] && response.headers['content-encoding'].toLowerCase() !== 'identity') {
         response.destroy(); reject(new MaterialError('This webpage uses unsupported compression. Paste an excerpt instead.')); return;
@@ -104,7 +106,7 @@ async function fetchPublic(url: URL): Promise<{ bytes: Buffer; type: string; red
       let size = 0;
       response.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > MAX_BYTES) { response.destroy(new MaterialError('This source exceeds the 5 MB limit.')); return; }
+        if (size > MAX_MATERIAL_BYTES) { response.destroy(new MaterialError(`This source exceeds the ${materialSizeLimit} limit.`)); return; }
         chunks.push(chunk);
       });
       response.on('error', reject);
@@ -171,20 +173,20 @@ export async function readPublicMaterial(value: string): Promise<{ url: string; 
   }
 }
 
-export async function createLearningMaterial(value: unknown): Promise<LearningMaterial> {
+export async function createLearningMaterial(value: unknown): Promise<{ material: LearningMaterial; file?: Buffer }> {
   const parsed = materialInput.safeParse(value);
-  if (!parsed.success) throw new MaterialError('Provide a title and valid notes, URL, or PDF under 5 MB.');
+  if (!parsed.success) throw new MaterialError(`Provide a title and valid notes, URL, or PDF up to ${materialSizeLimit}.`);
   const input = parsed.data;
   const base = { id: randomUUID(), title: input.title, kind: input.kind, createdAt: new Date().toISOString() };
-  if (input.kind === 'note') return { ...base, text: boundedText(input.text ?? '') };
+  if (input.kind === 'note') return { material: { ...base, text: boundedText(input.text ?? '') } };
   if (input.kind === 'link') {
     const source = await readPublicMaterial(input.url ?? '');
-    return { ...base, text: source.text, url: source.url };
+    return { material: { ...base, text: source.text, url: source.url } };
   }
-  const encoded = input.data?.replace(/^data:application\/pdf;base64,/, '') ?? '';
+  const data = input.data ?? '';
+  const encoded = data.startsWith(PDF_PREFIX) ? data.slice(PDF_PREFIX.length) : data;
   const bytes = Buffer.from(encoded, 'base64');
-  if (!bytes.length || bytes.length > MAX_BYTES || bytes.toString('base64') !== encoded)
-    throw new MaterialError('Upload a valid PDF smaller than 5 MB.');
-  return { ...base, text: boundedText(await pdfText(bytes)), filename: input.filename?.split(/[\\/]/).at(-1),
-    sourceData: `data:application/pdf;base64,${encoded}` };
+  if (!bytes.length || bytes.length > MAX_MATERIAL_BYTES || bytes.toString('base64') !== encoded)
+    throw new MaterialError(`Upload a valid PDF up to ${materialSizeLimit}.`);
+  return { material: { ...base, text: boundedText(await pdfText(bytes)), filename: input.filename?.split(/[\\/]/).at(-1) }, file: bytes };
 }

@@ -22,6 +22,8 @@ import { createPersonalizedAsk } from './personalization-ai.js';
 import type { ModelRuntime } from './model-runtime.js';
 import { profileDefaults } from './personalization-tools.js';
 
+const materialJsonLimit = 35_000_000;
+
 const curatedExercises = exercises as Exercise[];
 const curriculumModules = modules as Module[];
 const moduleMap = new Map(curriculumModules.map(module => [module.id, module]));
@@ -231,6 +233,7 @@ export function createApp(options: AppOptions = {}) {
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
   });
+  app.post('/api/learning/materials', express.json({ limit: materialJsonLimit, type: 'application/json' }));
   app.use('/api', express.json({ limit: '7mb', type: 'application/json' }));
   app.use('/api/learning', learningRoutes(learning));
   app.use('/api/assessments', assessmentRoutes(assessments));
@@ -548,8 +551,11 @@ export function createApp(options: AppOptions = {}) {
     if (error instanceof HttpError) return res.status(error.status).json({ error: error.message });
     if (error instanceof PersonalizationError) return res.status(error.status).json({ error: error.message, code: error.code });
     if (error instanceof ZodError) return res.status(400).json({ error: 'Invalid data.' });
-    const e = error as { type?: string; status?: number };
-    if (e?.type === 'entity.too.large' || e?.status === 413) return res.status(413).json({ error: 'Request exceeds the 7 MB limit.' });
+    const e = error as { type?: string; status?: number; limit?: number };
+    if (e?.type === 'entity.too.large' || e?.status === 413) {
+      const limit = e.limit === materialJsonLimit ? materialJsonLimit / 1_000_000 : 7;
+      return res.status(413).json({ error: `Request exceeds the ${limit} MB limit.` });
+    }
     if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON.' });
     return res.status(500).json({ error: 'Server could not complete the request.' });
   });

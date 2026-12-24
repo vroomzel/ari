@@ -43,7 +43,6 @@ export const learnerMemorySchema = z.object({
 export const materialSchema = z.object({
   id, title: text(300).min(1), kind: z.enum(['note', 'link', 'pdf']), createdAt: timestamp,
   url: text(4000).url().optional(), text: text(2_000_000), filename: text(300).optional(),
-  sourceData: text(7_000_000).regex(/^data:application\/pdf;base64,[A-Za-z0-9+/]+={0,2}$/).optional(),
 }).strict();
 export const learningRunSchema = z.object({
   activity: z.literal('compacting').optional(),

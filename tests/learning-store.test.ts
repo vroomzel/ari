@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
+import type { LearningMaterial } from '../shared/learning.js';
 import { exercises, modules } from '../shared/curriculum.js';
 import { ORIGINAL_CURRICULUM_ID, StateStore } from '../server/state.js';
 
@@ -212,11 +213,12 @@ test('invalid and failed updates roll back learning data, history and snapshots'
 test('generic curricula retain supplied PDF originals and reject references across curricula', async () => {
   const path = fixture();
   const store = new StateStore(path);
-  const pdf = 'data:application/pdf;base64,JVBERi0xLjcK';
+  const pdf = Buffer.from('%PDF-1.7\n');
   await store.updateLearning(data => {
     data.curricula.push({ id: 'ethics', learnerId: data.learnerId, title: 'Practical ethics', description: 'Reason about ethical cases', topic: 'Philosophy', level: 'Starting out', goal: 'Evaluate arguments', lessonIds: ['ethical-arguments'], createdAt: now, updatedAt: now, source: 'generated' });
     data.lessons.push({ id: 'ethical-arguments', curriculumId: 'ethics', subject: 'philosophy', title: 'Evaluating arguments', frenchTitle: '', phase: 1, summary: 'Identify premises', primer: 'A premise supports a conclusion.', objectives: ['Identify a premise'], prerequisites: [], exerciseIds: [], resources: [], status: 'planned', revision: 1 });
-    data.materials.push({ id: 'pdf-one', title: 'Supplied reading', kind: 'pdf', createdAt: now, text: 'Extracted text with a source page.', filename: 'reading.pdf', sourceData: pdf });
+    data.materials.push({ id: 'pdf-one', title: 'Supplied reading', kind: 'pdf', createdAt: now, text: 'Extracted text with a source page.', filename: 'reading.pdf' });
+    store.saveMaterialFile('pdf-one', pdf);
   });
   await assert.rejects(store.updateLearning(data => {
     data.lessons.find(lesson => lesson.id === 'ethical-arguments')!.prerequisites.push(modules[0].id);
@@ -226,9 +228,42 @@ test('generic curricula retain supplied PDF originals and reject references acro
   }), /own unique exercises/);
   store.close();
   const reopened = new StateStore(path);
-  assert.equal((await reopened.readLearning()).materials[0].sourceData, pdf);
+  assert.deepEqual(reopened.getMaterialFile('pdf-one'), pdf);
   assert.equal((await reopened.readLearning()).lessons.find(lesson => lesson.id === 'ethical-arguments')!.subject, 'philosophy');
   reopened.close();
+});
+
+test('legacy PDF originals migrate out of the raw payload once without changing other data', async () => {
+  const path = fixture();
+  const store = new StateStore(path);
+  const data = await store.readLearning();
+  store.close();
+  const files = [Buffer.from('%PDF-1.7\n'), Buffer.from([37, 80, 68, 70, 45, 0, 255])];
+  const materials = files.map((_, index): LearningMaterial => ({
+    id: `pdf-${index}`, kind: 'pdf', title: `Reading ${index}`, text: 'Extracted text.', createdAt: now,
+  }));
+  const note: LearningMaterial = { id: 'note', kind: 'note', title: 'Notes', text: 'Keep this text.', createdAt: now };
+  const db = new DatabaseSync(path);
+  try {
+    const payload = () => db.prepare("SELECT payload FROM learning_state WHERE learner_id = 'local'").get()?.payload;
+    db.exec('DROP TABLE material_files');
+    db.prepare("UPDATE learning_state SET payload = ? WHERE learner_id = 'local'").run(JSON.stringify({
+      ...data, materials: [...materials.map((material, index) => ({
+        ...material, sourceData: `data:application/pdf;base64,${files[index].toString('base64')}`,
+      })), note],
+    }));
+
+    const migrated = new StateStore(path);
+    materials.forEach((material, index) => assert.deepEqual(migrated.getMaterialFile(material.id), files[index]));
+    assert.equal(migrated.getMaterialFile(note.id), null);
+    migrated.close();
+    assert.deepEqual(JSON.parse(String(payload())), { ...data, materials: [...materials, note] });
+
+    const version = db.prepare('PRAGMA data_version').get();
+    const reopened = new StateStore(path);
+    reopened.close();
+    assert.deepEqual(db.prepare('PRAGMA data_version').get(), version);
+  } finally { db.close(); }
 });
 
 test('legacy extensions recover their accepted outline and phases without regenerating lessons or changing learner work', async () => {

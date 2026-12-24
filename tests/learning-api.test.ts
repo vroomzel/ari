@@ -13,6 +13,7 @@ import type { AIAsk } from '../server/ai.js';
 import { promptReference } from 'ari-plot';
 import { exercises } from '../shared/curriculum.js';
 import { fixtureLearningProvider, historyProposal, preparedLesson, toolReply } from './fixtures/learning.js';
+import { samplePDF } from './fixtures/pdf.js';
 
 async function fixture(provider?: LearningAgentProvider, ai?: AIAsk) {
   const dir = await mkdtemp(join(tmpdir(), 'ari-learning-'));
@@ -27,6 +28,26 @@ async function fixture(provider?: LearningAgentProvider, ai?: AIAsk) {
 }
 const chat = (fx: Awaited<ReturnType<typeof fixture>>, message: string, id = randomUUID()) => fx.request('/api/learning/chat', 'POST', { id, message });
 const proposeProvider = () => fixtureLearningProvider(request => toolReply(request, 'propose_learning', historyProposal));
+
+test('large PDF uploads round-trip through the source route with a dedicated JSON limit', async () => {
+  const fx = await fixture();
+  try {
+    const pdf = samplePDF(8 * 1024 * 1024);
+    const upload = { title: 'Scale notes', kind: 'pdf', data: `data:application/pdf;base64,${pdf.toString('base64')}` };
+    const created = await fx.request('/api/learning/materials', 'POST', upload);
+    assert.equal(created.status, 201);
+    const { id } = await created.json();
+
+    const source = await fx.request(`/api/learning/materials/${id}/source`);
+    assert.equal(source.status, 200);
+    assert.equal(source.headers.get('content-type'), 'application/pdf');
+    assert.ok(Buffer.from(await source.arrayBuffer()).equals(pdf));
+
+    const rejected = await fx.request('/api/learning/chat', 'POST', upload);
+    assert.equal(rejected.status, 413);
+    assert.deepEqual(await rejected.json(), { error: 'Request exceeds the 7 MB limit.' });
+  } finally { await fx.close(); }
+});
 
 test('casual exploration creates nothing; duplicate sends and reload preserve one turn', async () => {
   let runs = 0; const base = fixtureLearningProvider();

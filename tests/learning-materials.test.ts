@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLearningMaterial, htmlText, publicIPv4, publicURL, readPublicMaterial } from '../server/learning-materials.js';
+import { samplePDF } from './fixtures/pdf.js';
 
 test('source reader rejects local, private, credentialed and non-web URLs including numeric aliases', async () => {
   for (const value of ['http://127.0.0.1/a', 'http://2130706433/a', 'http://0x7f000001/a', 'http://10.0.0.1/',
@@ -22,36 +23,21 @@ test('HTML sources retain text and entities but omit scripts and navigation', ()
 });
 
 test('notes stay exact and invalid or excessive source content is rejected', async () => {
-  const note = await createLearningMaterial({ title: 'My notes', kind: 'note', text: '# Music\nA major scale.' });
+  const { material: note, file } = await createLearningMaterial({ title: 'My notes', kind: 'note', text: '# Music\nA major scale.' });
   assert.equal(note.text, '# Music\nA major scale.');
   assert.equal(note.kind, 'note');
+  assert.equal(file, undefined);
   await assert.rejects(createLearningMaterial({ title: 'Empty', kind: 'note', text: ' ' }));
   await assert.rejects(createLearningMaterial({ title: 'Large', kind: 'note', text: 'a'.repeat(200001) }));
   await assert.rejects(createLearningMaterial({ title: 'Fake', kind: 'pdf', data: Buffer.from('not a pdf').toString('base64') }));
 });
 
-function samplePDF(): Buffer {
-  const content = 'BT /F1 16 Tf 30 180 Td (A major scale has seven notes.) Tj ET';
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 240] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-  ];
-  let pdf = '%PDF-1.4\n'; const offsets = [0];
-  objects.forEach((value, index) => { offsets.push(Buffer.byteLength(pdf)); pdf += `${index + 1} 0 obj\n${value}\nendobj\n`; });
-  const start = Buffer.byteLength(pdf);
-  pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
-  return Buffer.from(pdf);
-}
-
 test('PDF uploads extract page-referenced text and preserve original bytes', async () => {
   const source = samplePDF();
   const data = `data:application/pdf;base64,${source.toString('base64')}`;
-  const material = await createLearningMaterial({ title: 'Scale notes', kind: 'pdf', data, filename: '../notes.pdf' });
+  const { material, file } = await createLearningMaterial({ title: 'Scale notes', kind: 'pdf', data, filename: '../notes.pdf' });
   assert.match(material.text, /\[Page 1\]/);
   assert.match(material.text, /major scale has seven notes/);
-  assert.equal(material.sourceData, data);
+  assert.deepEqual(file, source);
   assert.equal(material.filename, 'notes.pdf');
 });

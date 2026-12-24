@@ -4,7 +4,7 @@ import { Card } from './components/ui/card';
 import { appStorage } from './storage';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, Check, FileText, Paperclip, Plus, RefreshCw, X } from 'lucide-react';
-import type { LearningProposal, LearningView, MainChatRequest } from '../shared/learning';
+import { MAX_MATERIAL_BYTES, type LearningProposal, type LearningView, type MainChatRequest } from '../shared/learning';
 import { Markdown } from './Markdown';
 import { PageHeader } from './components/page-header';
 import { ChatComposer, ChatMessage, ChatWaiting } from './components/chat';
@@ -165,7 +165,7 @@ function Materials({ data, refresh }: { data: LearningView; refresh: () => Promi
     if (busy) return; setBusy(true); setMessage('');
     try {
       let encoded: string | undefined;
-      if (kind === 'pdf') { if (!file) throw new Error('Choose a PDF first.'); if (file.size > 5_000_000) throw new Error('Choose a PDF smaller than 5 MB.'); encoded = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('Could not read that PDF.')); reader.readAsDataURL(file); }); }
+      if (kind === 'pdf') { if (!file) throw new Error('Choose a PDF first.'); if (file.size > MAX_MATERIAL_BYTES) throw new Error(`Choose a PDF up to ${MAX_MATERIAL_BYTES / 1_000_000} MB.`); encoded = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('Could not read that PDF.')); reader.readAsDataURL(file); }); }
       await learningApi('/materials', { title: title.trim() || file?.name || 'Learning material', kind, ...(kind === 'note' ? { text } : kind === 'link' ? { url } : { data: encoded, filename: file?.name }) });
       await refresh(); setTitle(''); setText(''); setUrl(''); setFile(null); setOpen(false); setMessage('Material saved. Attach it with the paperclip when sending a message.');
     } catch (failure) { setMessage(learningError(failure)); } finally { setBusy(false); }

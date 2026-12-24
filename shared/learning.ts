@@ -1,6 +1,8 @@
 import type { Exercise, Module } from './types.js';
 import type { PersonalizationView } from './personalization.js';
 
+export const MAX_MATERIAL_BYTES = 25_000_000;
+
 export interface Curriculum {
   id: string; learnerId: string; title: string; description: string; topic: string;
   level: string; goal: string; lessonIds: string[]; createdAt: string; updatedAt: string;
@@ -32,7 +34,7 @@ export interface LearnerMemory {
 }
 export interface LearningMaterial {
   id: string; title: string; kind: 'note' | 'link' | 'pdf'; createdAt: string;
-  url?: string; text: string; filename?: string; sourceData?: string;
+  url?: string; text: string; filename?: string;
 }
 export interface LearningRun {
   activity?: 'compacting';
@@ -59,7 +61,7 @@ export interface LearningView {
   messages: MainMessage[]; proposals: LearningProposal[];
   /** Compatibility projection of current USER.md, never the archived memory blob. */
   memory: LearnerMemory;
-  materials: Omit<LearningMaterial, 'text' | 'sourceData'>[]; runs: Omit<LearningRun, 'context' | 'contextTokens' | 'completedText'>[];
+  materials: Omit<LearningMaterial, 'text'>[]; runs: Omit<LearningRun, 'context' | 'contextTokens' | 'completedText'>[];
   events: Omit<LearningEvent, 'data'>[];
   unreadCount: number; provider: { configured: boolean; model: string; };
 }

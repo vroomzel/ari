@@ -73,7 +73,8 @@ export function learningRoutes(service: LearningService) {
     const material = (await service.store.readLearning()).materials.find(m => m.id === req.params.id);
     if (!material) throw new LearningError(404, 'Material not found.');
     res.setHeader('Cache-Control', 'private, no-store');
-    if (material.kind === 'pdf' && material.sourceData) { res.setHeader('Content-Disposition', 'attachment; filename="material.pdf"'); res.type('application/pdf').send(Buffer.from(material.sourceData.split(',')[1], 'base64')); }
+    const file = material.kind === 'pdf' ? service.store.getMaterialFile(material.id) : null;
+    if (file) { res.setHeader('Content-Disposition', 'attachment; filename="material.pdf"'); res.type('application/pdf').send(file); }
     else res.type('text/plain').send(material.text);
   });
   router.post('/materials', async (req, res) => res.status(201).json(await service.material(req.body)));

@@ -102,7 +102,7 @@ export class LearningService {
     }
     return { personalization, reflectionNotes, curricula: d.curricula, lessons: d.lessons, exercises: d.exercises, messages: d.messages.filter(m => !m.proactive || m.deliveredAt).map(m =>
       this.streaming.has(m.id) && (m.status === 'pending' || m.status === 'streaming') ? { ...m, content: this.streaming.get(m.id)!, status: 'streaming' as const } : m),
-      proposals: d.proposals, memory: { content: personalization.user.content, revision: personalization.user.revision, updatedAt: personalization.user.updatedAt, updatedBy: personalization.user.actor === 'ari' ? 'ari' : 'user' }, materials: d.materials.map(({ text: _text, sourceData: _sourceData, ...m }) => m), runs: d.runs.map(({ context: _context, contextTokens: _tokens, completedText: _completedText, ...r }) => r),
+      proposals: d.proposals, memory: { content: personalization.user.content, revision: personalization.user.revision, updatedAt: personalization.user.updatedAt, updatedBy: personalization.user.actor === 'ari' ? 'ari' : 'user' }, materials: d.materials.map(({ text: _text, ...m }) => m), runs: d.runs.map(({ context: _context, contextTokens: _tokens, completedText: _completedText, ...r }) => r),
       events: d.events.map(({ data: _data, ...event }) => event),
       unreadCount,
       provider: { configured: Boolean(this.provider), model: this.provider?.model ?? `${process.env.OPENAI_MAIN_MODEL || 'gpt-6-astra'} · high` } };
@@ -284,9 +284,13 @@ export class LearningService {
     if (result.runId) this.schedule(result.runId); await this.changed(); return result;
   }
   async material(input: unknown) {
-    const material = await createLearningMaterial(input);
-    await this.store.updateLearning(d => { d.materials.push(material); }); await this.changed();
-    const { text: _text, sourceData: _sourceData, ...view } = material; return view;
+    const { material, file } = await createLearningMaterial(input);
+    await this.store.updateLearning(d => {
+      d.materials.push(material);
+      if (file) this.store.saveMaterialFile(material.id, file);
+    });
+    await this.changed();
+    const { text: _text, ...view } = material; return view;
   }
   async read() { await this.store.updateLearning(d => { for (const m of d.messages) if (m.proactive && m.deliveredAt && !m.readAt) m.readAt = now(); }); await this.changed(); return { ok: true }; }
   async idle() {
